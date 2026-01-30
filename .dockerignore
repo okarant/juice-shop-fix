@@ -1,4 +1,9 @@
+# SECURITY FIX: Comprehensive .dockerignore to prevent sensitive data in images (T1163)
 .git/
+.github/
+.gitlab/
+.vscode/
+.idea/
 monitoring/
 node_modules/
 screenshots/
@@ -8,10 +13,36 @@ dist/
 vagrant/
 logs/
 Dockerfile
+docker-compose*.yml
 .npmrc
+.env
+.env.*
+*.env
 /bom.json
 /bom.xml
+
+# Security - exclude sensitive files
+*.pem
+*.key
+*.crt
+*.p12
+secrets/
+credentials/
+encryptionkeys/*.pem
+encryptionkeys/*.key
+
+# Temporary and cache files
+*.log
+*.tmp
+.cache/
+coverage/
+.nyc_output/
 
 # Pattern is *not covered* by node_modules/ above no matter what IntelliJ says!
 frontend/node_modules/
 frontend/dist/
+
+# Skills and specs (generated files)
+skills/
+AGENTS.md
+.sde-handoff.json

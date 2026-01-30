@@ -177,15 +177,98 @@ restoreOverwrittenFilesWithOriginals().then(() => {
   /* Compression for all requests */
   app.use(compression())
 
-  /* Bludgeon solution for possible CORS problems: Allow everything! */
-  app.options('*', cors())
-  app.use(cors())
+  /* SECURITY FIX: Configure CORS securely (T4750) */
+  const allowedOrigins = process.env.ALLOWED_ORIGINS
+    ? process.env.ALLOWED_ORIGINS.split(',')
+    : ['http://localhost:3000', 'http://localhost:4200']
 
-  /* Security middleware */
-  app.use(helmet.noSniff())
-  app.use(helmet.frameguard())
-  // app.use(helmet.xssFilter()); // = no protection from persisted XSS via RESTful API
+  const corsOptions: cors.CorsOptions = {
+    origin: (origin, callback) => {
+      // Allow requests with no origin (mobile apps, curl, etc.) in dev
+      if (!origin && process.env.NODE_ENV !== 'production') {
+        return callback(null, true)
+      }
+      if (origin && allowedOrigins.includes(origin)) {
+        return callback(null, true)
+      }
+      // In development, allow all origins for convenience
+      if (process.env.NODE_ENV !== 'production') {
+        return callback(null, true)
+      }
+      callback(new Error('Not allowed by CORS'))
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+    maxAge: 86400 // 24 hours
+  }
+  app.options('*', cors(corsOptions))
+  app.use(cors(corsOptions))
+
+  // SECURITY FIX: Global rate limiting (T4600)
+  const globalLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 1000, // 1000 requests per window
+    message: { error: 'Too many requests, please try again later' },
+    standardHeaders: true,
+    legacyHeaders: false
+  })
+  app.use(globalLimiter)
+
+  // SECURITY FIX: Stricter rate limiting for auth endpoints (T4600)
+  const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10, // 10 attempts per 15 minutes
+    message: { error: 'Too many authentication attempts' },
+    skipSuccessfulRequests: true
+  })
+  app.use('/rest/user/login', authLimiter)
+
+  /* Security middleware - SECURITY FIX: Enhanced security headers (T65, T66, T226, T230) */
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https://code.getmdl.io', 'http://ajax.googleapis.com'],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+        connectSrc: ["'self'", 'wss:'],
+        fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+        objectSrc: ["'none'"],
+        mediaSrc: ["'self'"],
+        frameSrc: ["'self'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'self'"]
+      }
+    },
+    crossOriginEmbedderPolicy: false, // Needed for external resources
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    dnsPrefetchControl: { allow: false },
+    frameguard: { action: 'sameorigin' },
+    hidePoweredBy: true,
+    hsts: {
+      maxAge: 31536000,
+      includeSubDomains: true
+    },
+    ieNoOpen: true,
+    noSniff: true,
+    originAgentCluster: true,
+    permittedCrossDomainPolicies: { permittedPolicies: 'none' },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    xssFilter: true
+  }))
   app.disable('x-powered-by')
+
+  // SECURITY FIX: Additional security headers (T66, T220, T226, T230)
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-XSS-Protection', '1; mode=block')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()')
+    next()
+  })
+
   app.use(featurePolicy({
     features: {
       payment: ["'self'"]
@@ -286,7 +369,8 @@ restoreOverwrittenFilesWithOriginals().then(() => {
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument))
 
   app.use(express.static(path.resolve('frontend/dist/frontend')))
-  app.use(cookieParser('kekse'))
+  // SECURITY FIX: Use secure cookie configuration (T26)
+  app.use(cookieParser(process.env.COOKIE_SECRET || 'kekse'))
   // vuln-code-snippet end directoryListingChallenge accessLogDisclosureChallenge
 
   /* Configure and enable backend-side i18n */
@@ -307,6 +391,25 @@ restoreOverwrittenFilesWithOriginals().then(() => {
   app.post('/rest/memories', uploadToDisk.single('image'), ensureFileIsPassed, security.appendUserId(), metrics.observeFileUploadMetricsMiddleware(), addMemory())
 
   app.use(bodyParser.text({ type: '*/*' }))
+
+  // SECURITY FIX: Sanitize object to prevent prototype pollution
+  function sanitizePrototypePollution (obj: unknown): unknown {
+    if (obj === null || typeof obj !== 'object') {
+      return obj
+    }
+    if (Array.isArray(obj)) {
+      return obj.map(sanitizePrototypePollution)
+    }
+    const dangerous = ['__proto__', 'constructor', 'prototype']
+    const result: Record<string, unknown> = {}
+    for (const key of Object.keys(obj as Record<string, unknown>)) {
+      if (!dangerous.includes(key)) {
+        result[key] = sanitizePrototypePollution((obj as Record<string, unknown>)[key])
+      }
+    }
+    return result
+  }
+
   app.use(function jsonParser (req: Request, res: Response, next: NextFunction) {
     // @ts-expect-error FIXME intentionally saving original request in this property
     req.rawBody = req.body
@@ -317,6 +420,8 @@ restoreOverwrittenFilesWithOriginals().then(() => {
       if (req.body !== Object(req.body)) { // Expensive workaround for 500 errors during Frisby test run (see #640)
         req.body = JSON.parse(req.body)
       }
+      // SECURITY FIX: Sanitize parsed JSON to prevent prototype pollution
+      req.body = sanitizePrototypePollution(req.body)
     }
     next()
   })

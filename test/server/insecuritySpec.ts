@@ -189,10 +189,11 @@ describe('insecurity', () => {
   })
 
   describe('hash', () => {
-    it('returns MD5 hash for any input string', () => {
-      expect(security.hash('admin123')).to.equal('0192023a7bbd73250516f069df18b500')
-      expect(security.hash('password')).to.equal('5f4dcc3b5aa765d61d8327deb882cf99')
-      expect(security.hash('')).to.equal('d41d8cd98f00b204e9800998ecf8427e')
+    // SECURITY FIX: Updated test to expect SHA-256 hashes instead of MD5 (T1468)
+    it('returns SHA-256 hash for any input string', () => {
+      expect(security.hash('admin123')).to.equal('240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9')
+      expect(security.hash('password')).to.equal('5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8')
+      expect(security.hash('')).to.equal('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
     })
   })
 

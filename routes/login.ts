@@ -4,6 +4,7 @@
  */
 import { type Request, type Response, type NextFunction } from 'express'
 import config from 'config'
+import validator from 'validator'
 
 import * as challengeUtils from '../lib/challengeUtils'
 import { challenges, users } from '../data/datacache'
@@ -13,6 +14,53 @@ import { UserModel } from '../models/user'
 import * as models from '../models/index'
 import { type User } from '../data/types'
 import * as utils from '../lib/utils'
+
+// SECURITY FIX: Input validation function
+function validateLoginInput (email: string, password: string): { valid: boolean, error?: string } {
+  if (!email || typeof email !== 'string') {
+    return { valid: false, error: 'Email is required' }
+  }
+  if (!validator.isEmail(email) && email.indexOf('@') === -1) {
+    return { valid: false, error: 'Invalid email format' }
+  }
+  if (!password || typeof password !== 'string') {
+    return { valid: false, error: 'Password is required' }
+  }
+  if (password.length < 1 || password.length > 200) {
+    return { valid: false, error: 'Invalid password length' }
+  }
+  return { valid: true }
+}
+
+// SECURITY FIX: Account lockout mechanism (T295)
+const failedAttempts = new Map<string, { count: number, lockUntil: number }>()
+const MAX_ATTEMPTS = 5
+const LOCKOUT_DURATION = 15 * 60 * 1000 // 15 minutes
+
+function checkAccountLock (email: string): boolean {
+  const record = failedAttempts.get(email.toLowerCase())
+  if (record && record.lockUntil > Date.now()) {
+    return true // Account is locked
+  }
+  return false
+}
+
+function recordFailedAttempt (email: string): void {
+  const key = email.toLowerCase()
+  const record = failedAttempts.get(key) || { count: 0, lockUntil: 0 }
+  record.count++
+
+  if (record.count >= MAX_ATTEMPTS) {
+    record.lockUntil = Date.now() + LOCKOUT_DURATION
+    record.count = 0
+  }
+
+  failedAttempts.set(key, record)
+}
+
+function clearFailedAttempts (email: string): void {
+  failedAttempts.delete(email.toLowerCase())
+}
 
 // vuln-code-snippet start loginAdminChallenge loginBenderChallenge loginJimChallenge
 export function login () {
@@ -30,8 +78,29 @@ export function login () {
   }
 
   return (req: Request, res: Response, next: NextFunction) => {
+    // SECURITY FIX: Validate input before processing
+    const validation = validateLoginInput(req.body.email, req.body.password)
+    if (!validation.valid) {
+      return res.status(400).send(validation.error)
+    }
+
+    // SECURITY FIX: Check account lockout (T295)
+    if (checkAccountLock(req.body.email)) {
+      return res.status(429).send('Account temporarily locked due to too many failed login attempts. Please try again later.')
+    }
+
     verifyPreLoginChallenges(req) // vuln-code-snippet hide-line
-    models.sequelize.query(`SELECT * FROM Users WHERE email = '${req.body.email || ''}' AND password = '${security.hash(req.body.password || '')}' AND deletedAt IS NULL`, { model: UserModel, plain: true }) // vuln-code-snippet vuln-line loginAdminChallenge loginBenderChallenge loginJimChallenge
+    models.sequelize.query(
+      'SELECT * FROM Users WHERE email = :email AND password = :password AND deletedAt IS NULL',
+      {
+        model: UserModel,
+        plain: true,
+        replacements: {
+          email: req.body.email || '',
+          password: security.hash(req.body.password || '')
+        }
+      }
+    ) // vuln-code-snippet vuln-line loginAdminChallenge loginBenderChallenge loginJimChallenge
       .then((authenticatedUser) => { // vuln-code-snippet neutral-line loginAdminChallenge loginBenderChallenge loginJimChallenge
         const user = utils.queryResultToJson(authenticatedUser)
         if (user.data?.id && user.data.totpSecret !== '') {
@@ -45,9 +114,13 @@ export function login () {
             }
           })
         } else if (user.data?.id) {
+          // SECURITY FIX: Clear failed attempts on successful login (T295)
+          clearFailedAttempts(req.body.email)
           // @ts-expect-error FIXME some properties missing in user - vuln-code-snippet hide-line
           afterLogin(user, res, next)
         } else {
+          // SECURITY FIX: Record failed attempt (T295)
+          recordFailedAttempt(req.body.email)
           res.status(401).send(res.__('Invalid email or password.'))
         }
       }).catch((error: Error) => {

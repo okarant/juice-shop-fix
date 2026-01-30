@@ -9,23 +9,11 @@ export const redirectAllowlist = new Set([
   'http://leanpub.com/juice-shop'
 ])
 
+// SECURITY FIX: Use strict equality to prevent open redirect bypass
 export const isRedirectAllowed = (url: string) => {
   let allowed = false
   for (const allowedUrl of redirectAllowlist) {
-    allowed = allowed || url.includes(escapeHTML(allowedUrl))
+    allowed = allowed || url === allowedUrl
   }
   return allowed
-}
-
-const escapeHTML = str => {
-  return str.replace(/[&<>'"]/g,
-    tag => {
-      return ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        "'": '&#39;',
-        '"': '&quot;'
-      }[tag])
-    })
 }

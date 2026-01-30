@@ -168,9 +168,15 @@ export class CodeSnippetComponent implements OnInit {
     }
   }
 
+  // SECURITY FIX: Use cryptographically secure random (T156)
   shuffle () {
+    const cryptoRandom = () => {
+      const array = new Uint32Array(1)
+      window.crypto.getRandomValues(array)
+      return array[0] / (0xFFFFFFFF + 1)
+    }
     this.randomFixes = this.fixes
-      .map((fix, index) => ({ fix, index, sort: Math.random() }))
+      .map((fix, index) => ({ fix, index, sort: cryptoRandom() }))
       .sort((a, b) => a.sort - b.sort)
       .map(({ fix, index }) => ({ fix, index }))
   }

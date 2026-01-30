@@ -1,9 +1,10 @@
+// SECURITY FIX: Remove bypassSecurityTrust* to prevent XSS
 filterTable () {
     let queryParam: string = this.route.snapshot.queryParams.q
     if (queryParam) {
       queryParam = queryParam.trim()
       this.dataSource.filter = queryParam.toLowerCase()
-      this.searchValue = this.sanitizer.bypassSecurityTrustScript(queryParam) 
+      this.searchValue = queryParam 
       this.gridDataSource.subscribe((result: any) => {
         if (result.length === 0) {
           this.emptyState = true

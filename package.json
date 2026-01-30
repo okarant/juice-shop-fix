@@ -117,6 +117,7 @@
     ]
   },
   "dependencies": {
+    "bcrypt": "^5.1.1",
     "body-parser": "^1.20.2",
     "check-dependencies": "^1.1.1",
     "check-internet-connected": "^2.0.6",
@@ -182,6 +183,7 @@
     "swagger-ui-express": "^5.0.1",
     "ts-node-dev": "^1.1.8",
     "unzipper": "0.9.15",
+    "validator": "^13.12.0",
     "web3": "^4.13.0",
     "winston": "^3.16.0",
     "yaml-schema-validator": "^1.2.3",
@@ -190,6 +192,7 @@
   "devDependencies": {
     "@cyclonedx/cyclonedx-npm": "^2.0.0||^3.0.0",
     "@istanbuljs/nyc-config-typescript": "^1.0.2",
+    "@types/bcrypt": "^5.0.2",
     "@types/chai": "^4.3.20",
     "@types/clarinet": "^0.12.3",
     "@types/compression": "^1.7.5",

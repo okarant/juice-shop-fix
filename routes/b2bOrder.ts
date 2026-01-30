@@ -3,37 +3,59 @@
  * SPDX-License-Identifier: MIT
  */
 
-import vm from 'node:vm'
 import { type Request, type Response, type NextFunction } from 'express'
-// @ts-expect-error FIXME due to non-existing type definitions for notevil
-import { eval as safeEval } from 'notevil'
 
 import * as challengeUtils from '../lib/challengeUtils'
 import { challenges } from '../data/datacache'
 import * as security from '../lib/insecurity'
 import * as utils from '../lib/utils'
 
+// SECURITY FIX: Safe order line parser - no code execution
+interface OrderLine {
+  productId: number
+  quantity: number
+  customerReference?: string
+}
+
+function parseOrderLines (data: string): OrderLine[] {
+  try {
+    // Only accept JSON array format, no code execution
+    const parsed = JSON.parse(data)
+    if (!Array.isArray(parsed)) {
+      throw new Error('Order lines must be an array')
+    }
+    return parsed.map((line: unknown) => {
+      if (typeof line !== 'object' || line === null) {
+        throw new Error('Invalid order line format')
+      }
+      const obj = line as Record<string, unknown>
+      return {
+        productId: Number(obj.productId) || 0,
+        quantity: Number(obj.quantity) || 0,
+        customerReference: typeof obj.customerReference === 'string' ? obj.customerReference : undefined
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
 export function b2bOrder () {
   return ({ body }: Request, res: Response, next: NextFunction) => {
-    if (utils.isChallengeEnabled(challenges.rceChallenge) || utils.isChallengeEnabled(challenges.rceOccupyChallenge)) {
-      const orderLinesData = body.orderLinesData || ''
-      try {
-        const sandbox = { safeEval, orderLinesData }
-        vm.createContext(sandbox)
-        vm.runInContext('safeEval(orderLinesData)', sandbox, { timeout: 2000 })
-        res.json({ cid: body.cid, orderNo: uniqueOrderNumber(), paymentDue: dateTwoWeeksFromNow() })
-      } catch (err) {
-        if (utils.getErrorMessage(err).match(/Script execution timed out.*/) != null) {
-          challengeUtils.solveIf(challenges.rceOccupyChallenge, () => { return true })
-          res.status(503)
-          next(new Error('Sorry, we are temporarily not available! Please try again later.'))
-        } else {
-          challengeUtils.solveIf(challenges.rceChallenge, () => { return utils.getErrorMessage(err) === 'Infinite loop detected - reached max iterations' })
-          next(err)
-        }
+    // SECURITY FIX: Remove vm.runInContext and safeEval - never execute user input
+    const orderLinesData = body.orderLinesData || '[]'
+
+    try {
+      // Parse order lines safely without code execution
+      const orderLines = parseOrderLines(orderLinesData)
+
+      if (orderLines.length === 0 && orderLinesData !== '[]') {
+        return res.status(400).json({ error: 'Invalid order lines format. Expected JSON array.' })
       }
-    } else {
+
       res.json({ cid: body.cid, orderNo: uniqueOrderNumber(), paymentDue: dateTwoWeeksFromNow() })
+    } catch (err) {
+      next(err)
     }
   }
 

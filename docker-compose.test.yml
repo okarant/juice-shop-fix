@@ -1,8 +1,49 @@
+# SECURITY FIX: Container security hardening
 services:
   sut:
     build: ./test/smoke/
-    links:
-      - app
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - test-network
   app:
     image: bkimminich/juice-shop:latest
     build: ./
+    # SECURITY FIX: Run as non-root (T1150)
+    user: "65532:65532"
+    # SECURITY FIX: Drop capabilities (T2469)
+    cap_drop:
+      - ALL
+    # SECURITY FIX: Read-only root filesystem where possible (T2483)
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64M
+    volumes:
+      - juice-shop-logs:/juice-shop/logs
+      - juice-shop-data:/juice-shop/data
+    # SECURITY FIX: Security options (T1164)
+    security_opt:
+      - no-new-privileges:true
+    # SECURITY FIX: Resource limits (T2467)
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000', (r) => process.exit(r.statusCode === 200 ? 0 : 1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  juice-shop-logs:
+  juice-shop-data:
+
+networks:
+  test-network:
+    driver: bridge

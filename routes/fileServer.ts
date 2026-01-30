@@ -11,16 +11,46 @@ import * as security from '../lib/insecurity'
 import { challenges } from '../data/datacache'
 import * as challengeUtils from '../lib/challengeUtils'
 
+// SECURITY FIX: Path traversal protection (T373, T2167)
+const FTP_DIR = path.resolve('ftp')
+
+function isPathSafe (basePath: string, userPath: string): boolean {
+  const resolvedPath = path.resolve(basePath, userPath)
+  return resolvedPath.startsWith(basePath + path.sep) || resolvedPath === basePath
+}
+
+function sanitizeFilePath (userPath: string): string {
+  // Remove null bytes
+  let sanitized = userPath.replace(/\0/g, '')
+  // Normalize path separators
+  sanitized = sanitized.replace(/\\/g, '/')
+  // Remove path traversal sequences
+  sanitized = sanitized.replace(/\.\./g, '')
+  // Remove leading slashes
+  sanitized = sanitized.replace(/^[/]+/, '')
+  return sanitized
+}
+
 export function servePublicFiles () {
   return ({ params, query }: Request, res: Response, next: NextFunction) => {
-    const file = params.file
+    let file = params.file
 
-    if (!file.includes('/')) {
-      verify(file, res, next)
-    } else {
+    // SECURITY FIX: Sanitize file path (T373, T420)
+    file = sanitizeFilePath(file)
+
+    // SECURITY FIX: Block path traversal attempts (T373)
+    if (file.includes('/') || file.includes('\\') || file.includes('..')) {
       res.status(403)
-      next(new Error('File names cannot contain forward slashes!'))
+      return next(new Error('Invalid file path!'))
     }
+
+    // SECURITY FIX: Verify resolved path is within allowed directory (T2167)
+    if (!isPathSafe(FTP_DIR, file)) {
+      res.status(403)
+      return next(new Error('Access denied!'))
+    }
+
+    verify(file, res, next)
   }
 
   function verify (file: string, res: Response, next: NextFunction) {

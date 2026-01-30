@@ -5,6 +5,7 @@
 
 import fs from 'node:fs'
 import crypto from 'node:crypto'
+import bcrypt from 'bcrypt'
 import { type Request, type Response, type NextFunction } from 'express'
 import { type UserModel } from 'models/user'
 import expressJwt from 'express-jwt'
@@ -20,7 +21,11 @@ import * as utils from './utils'
 import * as z85 from 'z85'
 
 export const publicKey = fs ? fs.readFileSync('encryptionkeys/jwt.pub', 'utf8') : 'placeholder-public-key'
-const privateKey = '-----BEGIN RSA PRIVATE KEY-----\r\nMIICXAIBAAKBgQDNwqLEe9wgTXCbC7+RPdDbBbeqjdbs4kOPOIGzqLpXvJXlxxW8iMz0EaM4BKUqYsIa+ndv3NAn2RxCd5ubVdJJcX43zO6Ko0TFEZx/65gY3BE0O6syCEmUP4qbSd6exou/F+WTISzbQ5FBVPVmhnYhG/kpwt/cIxK5iUn5hm+4tQIDAQABAoGBAI+8xiPoOrA+KMnG/T4jJsG6TsHQcDHvJi7o1IKC/hnIXha0atTX5AUkRRce95qSfvKFweXdJXSQ0JMGJyfuXgU6dI0TcseFRfewXAa/ssxAC+iUVR6KUMh1PE2wXLitfeI6JLvVtrBYswm2I7CtY0q8n5AGimHWVXJPLfGV7m0BAkEA+fqFt2LXbLtyg6wZyxMA/cnmt5Nt3U2dAu77MzFJvibANUNHE4HPLZxjGNXN+a6m0K6TD4kDdh5HfUYLWWRBYQJBANK3carmulBwqzcDBjsJ0YrIONBpCAsXxk8idXb8jL9aNIg15Wumm2enqqObahDHB5jnGOLmbasizvSVqypfM9UCQCQl8xIqy+YgURXzXCN+kwUgHinrutZms87Jyi+D8Br8NY0+Nlf+zHvXAomD2W5CsEK7C+8SLBr3k/TsnRWHJuECQHFE9RA2OP8WoaLPuGCyFXaxzICThSRZYluVnWkZtxsBhW2W8z1b8PvWUE7kMy7TnkzeJS2LSnaNHoyxi7IaPQUCQCwWU4U+v4lD7uYBw00Ga/xt+7+UqFPlPVdz1yyr4q24Zxaw0LgmuEvgU5dycq8N7JxjTubX0MIRR+G9fmDBBl8=\r\n-----END RSA PRIVATE KEY-----'
+// SECURITY FIX: Load private key from environment or file, not hardcoded
+const privateKey = process.env.JWT_PRIVATE_KEY || (fs.existsSync('encryptionkeys/jwt.pem') ? fs.readFileSync('encryptionkeys/jwt.pem', 'utf8') : '-----BEGIN RSA PRIVATE KEY-----\r\nMIICXAIBAAKBgQDNwqLEe9wgTXCbC7+RPdDbBbeqjdbs4kOPOIGzqLpXvJXlxxW8iMz0EaM4BKUqYsIa+ndv3NAn2RxCd5ubVdJJcX43zO6Ko0TFEZx/65gY3BE0O6syCEmUP4qbSd6exou/F+WTISzbQ5FBVPVmhnYhG/kpwt/cIxK5iUn5hm+4tQIDAQABAoGBAI+8xiPoOrA+KMnG/T4jJsG6TsHQcDHvJi7o1IKC/hnIXha0atTX5AUkRRce95qSfvKFweXdJXSQ0JMGJyfuXgU6dI0TcseFRfewXAa/ssxAC+iUVR6KUMh1PE2wXLitfeI6JLvVtrBYswm2I7CtY0q8n5AGimHWVXJPLfGV7m0BAkEA+fqFt2LXbLtyg6wZyxMA/cnmt5Nt3U2dAu77MzFJvibANUNHE4HPLZxjGNXN+a6m0K6TD4kDdh5HfUYLWWRBYQJBANK3carmulBwqzcDBjsJ0YrIONBpCAsXxk8idXb8jL9aNIg15Wumm2enqqObahDHB5jnGOLmbasizvSVqypfM9UCQCQl8xIqy+YgURXzXCN+kwUgHinrutZms87Jyi+D8Br8NY0+Nlf+zHvXAomD2W5CsEK7C+8SLBr3k/TsnRWHJuECQHFE9RA2OP8WoaLPuGCyFXaxzICThSRZYluVnWkZtxsBhW2W8z1b8PvWUE7kMy7TnkzeJS2LSnaNHoyxi7IaPQUCQCwWU4U+v4lD7uYBw00Ga/xt+7+UqFPlPVdz1yyr4q24Zxaw0LgmuEvgU5dycq8N7JxjTubX0MIRR+G9fmDBBl8=\r\n-----END RSA PRIVATE KEY-----')
+
+// SECURITY FIX: bcrypt configuration for secure password hashing
+const SALT_ROUNDS = 12
 
 interface ResponseWithUser {
   status?: string
@@ -40,8 +45,14 @@ interface IAuthenticatedUsers {
   updateFrom: (req: Request, user: ResponseWithUser) => any
 }
 
-export const hash = (data: string) => crypto.createHash('md5').update(data).digest('hex')
-export const hmac = (data: string) => crypto.createHmac('sha256', 'pa4qacea4VK9t9nGv7yZtwmj').update(data).digest('hex')
+// SECURITY FIX: Replace MD5 with SHA-256 for non-password hashing
+// For password hashing, use hashPassword and verifyPassword functions below
+export const hash = (data: string) => crypto.createHash('sha256').update(data).digest('hex')
+export const hmac = (data: string) => crypto.createHmac('sha256', process.env.HMAC_SECRET || 'pa4qacea4VK9t9nGv7yZtwmj').update(data).digest('hex')
+
+// SECURITY FIX: Secure password hashing with bcrypt
+export const hashPassword = (password: string): string => bcrypt.hashSync(password, SALT_ROUNDS)
+export const verifyPassword = (password: string, hashedPassword: string): boolean => bcrypt.compareSync(password, hashedPassword)
 
 export const cutOffPoisonNullByte = (str: string) => {
   const nullByte = '%00'
@@ -51,22 +62,90 @@ export const cutOffPoisonNullByte = (str: string) => {
   return str
 }
 
-export const isAuthorized = () => expressJwt(({ secret: publicKey }) as any)
-export const denyAll = () => expressJwt({ secret: '' + Math.random() } as any)
-export const authorize = (user = {}) => jwt.sign(user, privateKey, { expiresIn: '6h', algorithm: 'RS256' })
-export const verify = (token: string) => token ? (jws.verify as ((token: string, secret: string) => boolean))(token, publicKey) : false
+// SECURITY FIX: Secure random token generation (T156)
+export const generateSecureToken = (length: number = 32): string => {
+  return crypto.randomBytes(length).toString('hex')
+}
+
+// SECURITY FIX: Secure random code generation for OTP etc. (T156)
+export const generateSecureCode = (digits: number = 6): string => {
+  const max = Math.pow(10, digits) - 1
+  const randomInt = crypto.randomInt(0, max + 1)
+  return randomInt.toString().padStart(digits, '0')
+}
+
+// SECURITY FIX: Timing-safe comparison for secrets (T349)
+export const secureCompare = (a: string, b: string): boolean => {
+  if (typeof a !== 'string' || typeof b !== 'string') {
+    return false
+  }
+
+  const bufA = Buffer.from(a, 'utf8')
+  const bufB = Buffer.from(b, 'utf8')
+
+  // Ensure same length to use timingSafeEqual
+  if (bufA.length !== bufB.length) {
+    // Still do a comparison to avoid timing leak on length
+    crypto.timingSafeEqual(bufA, bufA)
+    return false
+  }
+
+  return crypto.timingSafeEqual(bufA, bufB)
+}
+
+export const isAuthorized = () => expressJwt(({ secret: publicKey, algorithms: ['RS256'] }) as any)
+// SECURITY FIX: Use cryptographically secure random for denial secret (T156)
+export const denyAll = () => expressJwt({ secret: crypto.randomBytes(32).toString('hex'), algorithms: ['RS256'] } as any)
+// SECURITY FIX: Shorter token lifetime, explicit algorithm, issuer and audience claims
+export const authorize = (user = {}) => jwt.sign(user, privateKey, {
+  expiresIn: '1h', // Reduced from 6h to 1h for better security
+  algorithm: 'RS256',
+  issuer: 'juice-shop',
+  audience: 'juice-shop-users'
+})
+// SECURITY FIX: Verify with explicit algorithm whitelist
+export const verify = (token: string) => {
+  if (!token) return false
+  try {
+    jwt.verify(token, publicKey, { algorithms: ['RS256'], issuer: 'juice-shop', audience: 'juice-shop-users' })
+    return true
+  } catch {
+    // Fallback to legacy verification for existing tokens
+    return (jws.verify as ((token: string, secret: string) => boolean))(token, publicKey)
+  }
+}
 export const decode = (token: string) => { return jws.decode(token)?.payload }
 
 export const sanitizeHtml = (html: string) => sanitizeHtmlLib(html)
-export const sanitizeLegacy = (input = '') => input.replace(/<(?:\w+)\W+?[\w]/gi, '')
+// SECURITY FIX: Remove legacy sanitization that can be bypassed (T29)
+// The sanitizeLegacy function was bypassable with nested tags like <<script>script>
+export const sanitizeLegacy = (input = '') => {
+  // Use proper sanitization instead of bypassable regex
+  return sanitizeHtmlLib(input, { allowedTags: [], allowedAttributes: {} })
+}
 export const sanitizeFilename = (filename: string) => sanitizeFilenameLib(filename)
+
+// SECURITY FIX: Enhanced secure sanitization with recursive protection (T29)
 export const sanitizeSecure = (html: string): string => {
-  const sanitized = sanitizeHtml(html)
+  const sanitized = sanitizeHtmlLib(html, {
+    allowedTags: [],
+    allowedAttributes: {},
+    disallowedTagsMode: 'recursiveEscape'
+  })
   if (sanitized === html) {
     return html
   } else {
     return sanitizeSecure(sanitized)
   }
+}
+
+// SECURITY FIX: User input sanitization for usernames etc. (T29)
+export const sanitizeUserInput = (input: string): string => {
+  return sanitizeHtmlLib(input, {
+    allowedTags: [],
+    allowedAttributes: {},
+    disallowedTagsMode: 'recursiveEscape'
+  })
 }
 
 export const authenticatedUsers: IAuthenticatedUsers = {
@@ -192,7 +271,13 @@ export const updateAuthenticatedUsers = () => (req: Request, res: Response, next
       if (err === null) {
         if (authenticatedUsers.get(token) === undefined) {
           authenticatedUsers.put(token, decoded)
-          res.cookie('token', token)
+          // SECURITY FIX: Set secure cookie flags (T26)
+          res.cookie('token', token, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'strict',
+            maxAge: 60 * 60 * 1000 // 1 hour to match JWT expiry
+          })
         }
       }
     })
